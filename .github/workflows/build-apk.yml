@@ -31,6 +31,15 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
+      - name: List all build outputs
+        run: |
+          echo "=== Full outputs tree ==="
+          find app/build/outputs -type f 2>/dev/null | sort || echo "no outputs dir"
+          echo "=== All APKs ==="
+          find . -name "*.apk" -type f 2>/dev/null | sort || echo "none"
+          echo "=== All AABs ==="
+          find . -name "*.aab" -type f 2>/dev/null | sort || echo "none"
+
       - name: Build Debug APK (verbose)
         id: build
         run: |
@@ -59,7 +68,7 @@ jobs:
           fi
           ls -la app/build/outputs/ 2>/dev/null || echo "no outputs dir"
 
-      - name: "Fallback: try packageDebug directly"
+      - name: Fallback: try packageDebug directly
         if: steps.verify.outputs.APK_PATH == ''
         id: fallback
         run: |
@@ -68,6 +77,21 @@ jobs:
           FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
           if [ -n "$FOUND" ]; then
             echo "APK found after packageDebug: $FOUND"
+            echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"
+          else
+            echo "Still no APK"
+            echo "APK_PATH=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fallback: try clean assembleDebug + packageDebug
+        if: steps.verify.outputs.APK_PATH == '' && steps.fallback.outputs.APK_PATH == ''
+        id: fallback2
+        run: |
+          echo "Trying clean assembleDebug + packageDebug..."
+          ./gradlew :app:clean :app:assembleDebug :app:packageDebug --info --no-daemon 2>&1 | tee package2-output.log
+          FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
+          if [ -n "$FOUND" ]; then
+            echo "APK found: $FOUND"
             echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"
           else
             echo "Still no APK"
@@ -89,10 +113,10 @@ jobs:
           retention-days: 7
 
       - name: Upload Debug APK
-        if: success() && (steps.verify.outputs.APK_PATH != '' || steps.fallback.outputs.APK_PATH != '')
+        if: success() && (steps.verify.outputs.APK_PATH != '' || steps.fallback.outputs.APK_PATH != '' || steps.fallback2.outputs.APK_PATH != '')
         uses: actions/upload-artifact@v4
         with:
           name: opencode-android-debug-apk
-          path: ${{ steps.verify.outputs.APK_PATH != '' && steps.verify.outputs.APK_PATH || steps.fallback.outputs.APK_PATH }}
+          path: ${{ steps.verify.outputs.APK_PATH != '' && steps.verify.outputs.APK_PATH || steps.fallback.outputs.APK_PATH != '' && steps.fallback.outputs.APK_PATH || steps.fallback2.outputs.APK_PATH }}
           if-no-files-found: error
           retention-days: 30
