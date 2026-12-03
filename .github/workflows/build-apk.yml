@@ -31,64 +31,50 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Build Debug APK verbose
+      - name: Clean and build debug APK forced
         id: build
         run: |
           set +e
-          ./gradlew :app:assembleDebug --info --no-daemon 2>&1 | tee build-output.log
+          ./gradlew :app:clean :app:assembleDebug --rerun-tasks --no-build-cache --info --no-daemon 2>&1 | tee build-output.log
           echo "BUILD_EXIT=${PIPESTATUS[0]}" >> "$GITHUB_ENV"
           exit ${PIPESTATUS[0]}
 
-      - name: List all build outputs
+      - name: List build outputs
         run: |
-          echo "=== Full outputs tree ==="
+          echo "=== outputs tree ==="
           find app/build/outputs -type f 2>/dev/null | sort || echo "no outputs dir"
-          echo "=== All APKs ==="
+          echo "=== all APKs ==="
           find . -name "*.apk" -type f 2>/dev/null | sort || echo "none"
-          echo "=== All AABs ==="
-          find . -name "*.aab" -type f 2>/dev/null | sort || echo "none"
+          echo "=== debug dir ==="
+          ls -la app/build/outputs/apk/debug/ 2>/dev/null || echo "no debug dir"
 
-      - name: Find and set APK path
+      - name: Find APK path
         id: find_apk
         run: |
           FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
           if [ -n "$FOUND" ]; then
-            echo "APK found at $FOUND"
             echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"
+            echo "APK found at $FOUND"
           else
-            echo "NO APK FOUND"
             echo "APK_PATH=" >> "$GITHUB_OUTPUT"
+            echo "NO APK FOUND"
           fi
 
       - name: Fallback packageDebug
         if: steps.find_apk.outputs.APK_PATH == ''
         id: fallback
         run: |
-          echo "Trying packageDebug task directly..."
-          ./gradlew :app:packageDebug --info --no-daemon 2>&1 | tee package-output.log
+          ./gradlew :app:packageDebug --rerun-tasks --no-build-cache --info --no-daemon 2>&1 | tee package-output.log
           FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
-          if [ -n "$FOUND" ]; then
-            echo "APK found after packageDebug: $FOUND"
-            echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"
-          else
-            echo "Still no APK"
-            echo "APK_PATH=" >> "$GITHUB_OUTPUT"
-          fi
+          if [ -n "$FOUND" ]; then echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"; else echo "APK_PATH=" >> "$GITHUB_OUTPUT"; fi
 
-      - name: Fallback clean assembleDebug packageDebug
+      - name: Fallback clean all
         if: steps.find_apk.outputs.APK_PATH == '' && steps.fallback.outputs.APK_PATH == ''
         id: fallback2
         run: |
-          echo "Trying clean assembleDebug packageDebug..."
-          ./gradlew :app:clean :app:assembleDebug :app:packageDebug --info --no-daemon 2>&1 | tee package2-output.log
+          ./gradlew :app:clean :app:assembleDebug :app:packageDebug --rerun-tasks --no-build-cache --info --no-daemon 2>&1 | tee package2-output.log
           FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
-          if [ -n "$FOUND" ]; then
-            echo "APK found: $FOUND"
-            echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"
-          else
-            echo "Still no APK"
-            echo "APK_PATH=" >> "$GITHUB_OUTPUT"
-          fi
+          if [ -n "$FOUND" ]; then echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"; else echo "APK_PATH=" >> "$GITHUB_OUTPUT"; fi
 
       - name: Show build error
         if: failure()
@@ -96,7 +82,7 @@ jobs:
           echo "===== BUILD ERROR ====="
           grep -i -E "error:|FAILURE:|What went wrong|Caused by:|Execution failed|Could not|not found" build-output.log | head -50 || tail -80 build-output.log
 
-      - name: Upload build log always
+      - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -104,33 +90,28 @@ jobs:
           path: build-output.log
           retention-days: 7
 
-      - name: Upload Debug APK
-        if: success() && (steps.find_apk.outputs.APK_PATH != '' || steps.fallback.outputs.APK_PATH != '' || steps.fallback2.outputs.APK_PATH != '')
+      - name: Upload debug APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: opencode-android-debug-apk
-          path: ${{ steps.find_apk.outputs.APK_PATH }}
+          path: "**/*.apk"
           if-no-files-found: warn
           retention-days: 30
 
-      - name: Commit APK to repo fallback download
+      - name: Push results to apk-branch
         if: always()
         run: |
+          set -x
+          git config user.email "bot@github.com"
+          git config user.name "CI Bot"
           APK=$(find . -name "*.apk" -type f | head -1)
           if [ -n "$APK" ]; then
-            git config user.email "bot@github.com"
-            git config user.name "CI Bot"
             cp "$APK" opencode-debug.apk
-            git add -f opencode-debug.apk
-            git add -f build-output.log
-            git commit -m "ci: add built APK and log" || true
-            git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git HEAD:refs/heads/apk-branch --force || echo "push failed $?"
-            echo "APK committed to apk-branch"
+            echo "APK found: $APK"
           else
-            echo "NO APK TO COMMIT - committing log for diagnosis"
-            git config user.email "bot@github.com"
-            git config user.name "CI Bot"
-            git add -f build-output.log
-            git commit -m "ci: add build log for diagnosis" || true
-            git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git HEAD:refs/heads/apk-branch --force || echo "push failed $?"
+            echo "NO APK FOUND"
           fi
+          git add -f opencode-debug.apk build-output.log 2>/dev/null || true
+          git commit -m "ci: build results" || true
+          git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git HEAD:refs/heads/apk-branch --force || echo "push failed"
