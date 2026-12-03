@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -45,6 +45,8 @@ jobs:
           find app/build/outputs -type f 2>/dev/null | sort || echo "no outputs dir"
           echo "=== All APKs ==="
           find . -name "*.apk" -type f 2>/dev/null | sort || echo "none"
+          echo "=== All AABs ==="
+          find . -name "*.aab" -type f 2>/dev/null | sort || echo "none"
 
       - name: Find and set APK path
         id: find_apk
@@ -103,10 +105,26 @@ jobs:
           retention-days: 7
 
       - name: Upload Debug APK
-        if: success()
+        if: success() && (steps.find_apk.outputs.APK_PATH != '' || steps.fallback.outputs.APK_PATH != '' || steps.fallback2.outputs.APK_PATH != '')
         uses: actions/upload-artifact@v4
         with:
           name: opencode-android-debug-apk
-          path: "**/*.apk"
+          path: ${{ steps.find_apk.outputs.APK_PATH }}
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Commit APK to repo fallback download
+        if: always()
+        run: |
+          APK=$(find . -name "*.apk" -type f | head -1)
+          if [ -n "$APK" ]; then
+            git config user.email "bot@github.com"
+            git config user.name "CI Bot"
+            cp "$APK" opencode-debug.apk
+            git add -f opencode-debug.apk
+            git commit -m "ci: add built APK" || true
+            git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git HEAD:apk-branch || true
+            echo "APK committed to apk-branch"
+          else
+            echo "NO APK TO COMMIT"
+          fi
