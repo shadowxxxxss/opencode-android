@@ -32,9 +32,29 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+        id: build
+        run: |
+          set +e
+          ./gradlew :app:assembleDebug --no-daemon 2>&1 | tee build-output.log
+          echo "BUILD_EXIT=${PIPESTATUS[0]}" >> "$GITHUB_ENV"
+          exit ${PIPESTATUS[0]}
+
+      - name: Show build error
+        if: failure()
+        run: |
+          echo "===== BUILD ERROR ====="
+          grep -i -E "error:|FAILURE:|What went wrong|Caused by:|Execution failed|Could not|not found" build-output.log | head -50 || tail -80 build-output.log
+
+      - name: Upload build log (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build-output.log
+          retention-days: 7
 
       - name: Upload Debug APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: opencode-android-debug-apk
