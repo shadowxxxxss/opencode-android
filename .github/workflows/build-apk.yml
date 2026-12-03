@@ -59,7 +59,7 @@ jobs:
           fi
           ls -la app/build/outputs/ 2>/dev/null || echo "no outputs dir"
 
-      - name: Fallback: try packageDebug directly
+      - name: "Fallback: try packageDebug directly"
         if: steps.verify.outputs.APK_PATH == ''
         id: fallback
         run: |
