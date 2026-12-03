@@ -31,14 +31,6 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Build Debug APK (verbose)
-        id: build
-        run: |
-          set +e
-          ./gradlew :app:assembleDebug --info --no-daemon 2>&1 | tee build-output.log
-          echo "BUILD_EXIT=${PIPESTATUS[0]}" >> "$GITHUB_ENV"
-          exit ${PIPESTATUS[0]}
-
       - name: List all build outputs
         run: |
           echo "=== Full outputs tree ==="
@@ -48,20 +40,36 @@ jobs:
           echo "=== All AABs ==="
           find . -name "*.aab" -type f 2>/dev/null | sort || echo "none"
 
-      - name: Find and set APK path
-        id: find_apk
+      - name: Build Debug APK (verbose)
+        id: build
         run: |
-          FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
-          if [ -n "$FOUND" ]; then
-            echo "APK found at $FOUND"
-            echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"
-          else
-            echo "NO APK FOUND"
-            echo "APK_PATH=" >> "$GITHUB_OUTPUT"
-          fi
+          set +e
+          ./gradlew :app:assembleDebug --info --no-daemon 2>&1 | tee build-output.log
+          echo "BUILD_EXIT=${PIPESTATUS[0]}" >> "$GITHUB_ENV"
+          exit ${PIPESTATUS[0]}
 
-      - name: Fallback: try packageDebug directly
-        if: steps.find_apk.outputs.APK_PATH == ''
+      - name: Verify APK exists
+        id: verify
+        run: |
+          EXPECTED="app/build/outputs/apk/debug/app-4.0.4-next-debug.apk"
+          if [ -f "$EXPECTED" ]; then
+            echo "APK found at $EXPECTED"
+            echo "APK_PATH=$EXPECTED" >> "$GITHUB_OUTPUT"
+          else
+            echo "APK not at expected path, searching..."
+            FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
+            if [ -n "$FOUND" ]; then
+              echo "APK found at $FOUND"
+              echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"
+            else
+              echo "NO APK FOUND ANYWHERE"
+              echo "APK_PATH=" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          ls -la app/build/outputs/ 2>/dev/null || echo "no outputs dir"
+
+      - name: "Fallback: try packageDebug directly"
+        if: steps.verify.outputs.APK_PATH == ''
         id: fallback
         run: |
           echo "Trying packageDebug task directly..."
@@ -75,8 +83,8 @@ jobs:
             echo "APK_PATH=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Fallback: try clean assembleDebug + packageDebug
-        if: steps.find_apk.outputs.APK_PATH == '' && steps.fallback.outputs.APK_PATH == ''
+      - name: "Fallback: try clean assembleDebug + packageDebug"
+        if: steps.verify.outputs.APK_PATH == '' && steps.fallback.outputs.APK_PATH == ''
         id: fallback2
         run: |
           echo "Trying clean assembleDebug + packageDebug..."
@@ -105,10 +113,10 @@ jobs:
           retention-days: 7
 
       - name: Upload Debug APK
-        if: success() && (steps.find_apk.outputs.APK_PATH != '' || steps.fallback.outputs.APK_PATH != '' || steps.fallback2.outputs.APK_PATH != '')
+        if: success() && (steps.verify.outputs.APK_PATH != '' || steps.fallback.outputs.APK_PATH != '' || steps.fallback2.outputs.APK_PATH != '')
         uses: actions/upload-artifact@v4
         with:
           name: opencode-android-debug-apk
-          path: ${{ steps.find_apk.outputs.APK_PATH }}
+          path: ${{ steps.verify.outputs.APK_PATH != '' && steps.verify.outputs.APK_PATH || steps.fallback.outputs.APK_PATH != '' && steps.fallback.outputs.APK_PATH || steps.fallback2.outputs.APK_PATH }}
           if-no-files-found: error
           retention-days: 30
