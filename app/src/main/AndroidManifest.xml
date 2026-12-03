@@ -5,13 +5,14 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Android 8-10: acceso legacy a /sdcard para el agente y para copiar
-         archivos compartidos a Descargas. En Android 11+ lo cubre
-         MANAGE_EXTERNAL_STORAGE. -->
+         archivos compartidos a Descargas. -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
-    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- MANAGE_EXTERNAL_STORAGE removido: usa Storage Access Framework (ACTION_OPEN_DOCUMENT_TREE)
+         para que o usuário escolha uma pasta raiz específica (ex: NYXUS-CEREBRO).
+         O app NÃO precisa de acesso irrestrito a todos os arquivos. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -33,7 +34,6 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/AppTheme"
-        android:requestLegacyExternalStorage="true"
         android:usesCleartextTraffic="true"
         android:allowBackup="false">
         <activity
