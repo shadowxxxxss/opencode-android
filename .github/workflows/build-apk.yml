@@ -68,7 +68,7 @@ jobs:
           fi
           ls -la app/build/outputs/ 2>/dev/null || echo "no outputs dir"
 
-      - name: "Fallback: try packageDebug directly"
+      - name: Fallback: try packageDebug directly
         if: steps.verify.outputs.APK_PATH == ''
         id: fallback
         run: |
@@ -83,7 +83,7 @@ jobs:
             echo "APK_PATH=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: "Fallback: try clean assembleDebug + packageDebug"
+      - name: Fallback: try clean assembleDebug + packageDebug
         if: steps.verify.outputs.APK_PATH == '' && steps.fallback.outputs.APK_PATH == ''
         id: fallback2
         run: |
@@ -117,6 +117,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: opencode-android-debug-apk
-          path: ${{ steps.verify.outputs.APK_PATH != '' && steps.verify.outputs.APK_PATH || steps.fallback.outputs.APK_PATH != '' && steps.fallback.outputs.APK_PATH || steps.fallback2.outputs.APK_PATH }}
+          path: ${{ steps.find_apk.outputs.APK_PATH }}
           if-no-files-found: error
           retention-days: 30
