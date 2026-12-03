@@ -35,7 +35,7 @@ jobs:
         id: build
         run: |
           set +e
-          ./gradlew :app:clean :app:assembleDebug --rerun-tasks --no-build-cache --info --no-daemon 2>&1 | tee build-output.log
+          ./gradlew :app:clean :app:assembleDebug --rerun-tasks --no-build-cache -Dorg.gradle.caching=false --info --no-daemon 2>&1 | tee build-output.log
           echo "BUILD_EXIT=${PIPESTATUS[0]}" >> "$GITHUB_ENV"
           exit ${PIPESTATUS[0]}
 
@@ -64,7 +64,7 @@ jobs:
         if: steps.find_apk.outputs.APK_PATH == ''
         id: fallback
         run: |
-          ./gradlew :app:packageDebug --rerun-tasks --no-build-cache --info --no-daemon 2>&1 | tee package-output.log
+          ./gradlew :app:packageDebug --rerun-tasks --no-build-cache -Dorg.gradle.caching=false --info --no-daemon 2>&1 | tee package-output.log
           FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
           if [ -n "$FOUND" ]; then echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"; else echo "APK_PATH=" >> "$GITHUB_OUTPUT"; fi
 
@@ -72,15 +72,20 @@ jobs:
         if: steps.find_apk.outputs.APK_PATH == '' && steps.fallback.outputs.APK_PATH == ''
         id: fallback2
         run: |
-          ./gradlew :app:clean :app:assembleDebug :app:packageDebug --rerun-tasks --no-build-cache --info --no-daemon 2>&1 | tee package2-output.log
+          ./gradlew :app:clean :app:assembleDebug :app:packageDebug --rerun-tasks --no-build-cache -Dorg.gradle.caching=false --info --no-daemon 2>&1 | tee package2-output.log
           FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
           if [ -n "$FOUND" ]; then echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"; else echo "APK_PATH=" >> "$GITHUB_OUTPUT"; fi
 
-      - name: Show build error
-        if: failure()
+      - name: Show build tasks and errors
+        if: always()
         run: |
-          echo "===== BUILD ERROR ====="
-          grep -i -E "error:|FAILURE:|What went wrong|Caused by:|Execution failed|Could not|not found" build-output.log | head -50 || tail -80 build-output.log
+          echo "===== GRADLE TASKS ====="
+          grep -E "^> Task :app:" build-output.log | head -60 || echo "no task lines"
+          echo "===== BUILD RESULT ====="
+          grep -E "BUILD SUCCESSFUL|BUILD FAILED|UP-TO-DATE|SKIPPED|NO-SOURCE" build-output.log | head -30 || echo "no result lines"
+          echo "===== ERRORS ====="
+          grep -i -E "error:|FAILURE:|What went wrong|Caused by:|Execution failed|Could not|not found" build-output.log | head -30 || echo "no error lines"
+          echo "::warning::Gradle tasks: $(grep -c '^> Task' build-output.log 2>/dev/null || echo 0) | APKs: $(find . -name '*.apk' 2>/dev/null | wc -l)"
 
       - name: Upload build log
         if: always()
