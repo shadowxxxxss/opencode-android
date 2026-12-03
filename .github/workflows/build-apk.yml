@@ -39,53 +39,32 @@ jobs:
           echo "BUILD_EXIT=${PIPESTATUS[0]}" >> "$GITHUB_ENV"
           exit ${PIPESTATUS[0]}
 
-      - name: List build outputs
+      - name: Diagnose build
+        if: always()
         run: |
-          echo "=== outputs tree ==="
-          find app/build/outputs -type f 2>/dev/null | sort || echo "no outputs dir"
-          echo "=== all APKs ==="
-          find . -name "*.apk" -type f 2>/dev/null | sort || echo "none"
-          echo "=== debug dir ==="
-          ls -la app/build/outputs/apk/debug/ 2>/dev/null || echo "no debug dir"
+          echo "=== APP TASKS ==="
+          grep "^> Task :app:" build-output.log | tail -40 | while read -r line; do echo "::warning::TASK ${line}"; done
+          echo "=== BUILD RESULT ==="
+          grep -E "BUILD SUCCESSFUL|BUILD FAILED|Deprecated Gradle|FAILURE:" build-output.log | while read -r line; do echo "::warning::RESULT ${line}"; done
+          echo "=== APK SEARCH ==="
+          echo "::warning::APK COUNT $(find . -name '*.apk' -type f 2>/dev/null | wc -l)"
+          find . -name "*.apk" -type f 2>/dev/null | while read -r f; do echo "::warning::APK FOUND ${f}"; done
+          echo "=== LAST 20 LINES ==="
+          tail -20 build-output.log | while read -r line; do echo "::warning::TAIL ${line}"; done
 
       - name: Find APK path
         id: find_apk
         run: |
           FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
-          if [ -n "$FOUND" ]; then
-            echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"
-            echo "APK found at $FOUND"
-          else
-            echo "APK_PATH=" >> "$GITHUB_OUTPUT"
-            echo "NO APK FOUND"
-          fi
+          if [ -n "$FOUND" ]; then echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"; else echo "APK_PATH=" >> "$GITHUB_OUTPUT"; fi
 
       - name: Fallback packageDebug
         if: steps.find_apk.outputs.APK_PATH == ''
         id: fallback
         run: |
-          ./gradlew :app:packageDebug --rerun-tasks --no-build-cache -Dorg.gradle.caching=false --info --no-daemon 2>&1 | tee package-output.log
+          ./gradlew :app:packageDebug --rerun-tasks --no-build-cache --info --no-daemon 2>&1 | tee package-output.log
           FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
           if [ -n "$FOUND" ]; then echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"; else echo "APK_PATH=" >> "$GITHUB_OUTPUT"; fi
-
-      - name: Fallback clean all
-        if: steps.find_apk.outputs.APK_PATH == '' && steps.fallback.outputs.APK_PATH == ''
-        id: fallback2
-        run: |
-          ./gradlew :app:clean :app:assembleDebug :app:packageDebug --rerun-tasks --no-build-cache -Dorg.gradle.caching=false --info --no-daemon 2>&1 | tee package2-output.log
-          FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
-          if [ -n "$FOUND" ]; then echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"; else echo "APK_PATH=" >> "$GITHUB_OUTPUT"; fi
-
-      - name: Show build tasks and errors
-        if: always()
-        run: |
-          echo "===== GRADLE TASKS ====="
-          grep -E "^> Task :app:" build-output.log | head -60 || echo "no task lines"
-          echo "===== BUILD RESULT ====="
-          grep -E "BUILD SUCCESSFUL|BUILD FAILED|UP-TO-DATE|SKIPPED|NO-SOURCE" build-output.log | head -30 || echo "no result lines"
-          echo "===== ERRORS ====="
-          grep -i -E "error:|FAILURE:|What went wrong|Caused by:|Execution failed|Could not|not found" build-output.log | head -30 || echo "no error lines"
-          echo "::warning::Gradle tasks: $(grep -c '^> Task' build-output.log 2>/dev/null || echo 0) | APKs: $(find . -name '*.apk' 2>/dev/null | wc -l)"
 
       - name: Upload build log
         if: always()
@@ -103,20 +82,3 @@ jobs:
           path: "**/*.apk"
           if-no-files-found: warn
           retention-days: 30
-
-      - name: Push results to apk-branch
-        if: always()
-        run: |
-          set -x
-          git config user.email "bot@github.com"
-          git config user.name "CI Bot"
-          APK=$(find . -name "*.apk" -type f | head -1)
-          if [ -n "$APK" ]; then
-            cp "$APK" opencode-debug.apk
-            echo "APK found: $APK"
-          else
-            echo "NO APK FOUND"
-          fi
-          git add -f opencode-debug.apk build-output.log 2>/dev/null || true
-          git commit -m "ci: build results" || true
-          git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git HEAD:refs/heads/apk-branch --force || echo "push failed"
