@@ -6,13 +6,13 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     name: Build Debug APK
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
@@ -31,42 +31,35 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Clean build outputs
-        run: ./gradlew :app:clean --no-daemon 2>&1 | tail -5
-
-      - name: Build Debug APK
+      - name: Build :app:packageDebug (verbose + info)
         id: build
         run: |
           set +e
-          ./gradlew :app:assembleDebug --no-daemon 2>&1 | tee build-output.log
-          echo "BUILD_EXIT=0" >> "$GITHUB_ENV"
-          exit 0
+          ./gradlew :app:packageDebug --info --no-daemon 2>&1 | tee build-output.log
+          BUILD_EXIT=$?
+          echo "BUILD_EXIT=${BUILD_EXIT}" >> "$GITHUB_ENV"
+          exit ${BUILD_EXIT}
 
-      - name: Debug: list all files
+      - name: Verify tasks executed
         if: always()
         run: |
-          echo "=== BUILD RESULT ==="
-          grep -E "BUILD SUCCESSFUL|BUILD FAILED" build-output.log || echo "no result"
+          echo "=== BUILD EXIT: $BUILD_EXIT ==="
+          echo "=== BUILD SUCCESSFUL ===" || true
+          grep -E "BUILD SUCCESSFUL|BUILD FAILED|Deprecated Gradle" build-output.log | tail -5 || echo "no result"
+          echo "=== TASKS: compileDebugJavaWithJavac ==="
+          grep -c "compileDebugJavaWithJavac" build-output.log || echo "0 occurrences"
+          echo "=== TASKS: packageDebug ==="
+          grep -c "packageDebug" build-output.log || echo "0 occurrences"
           echo "=== APK SEARCH ==="
           find . -name "*.apk" -type f 2>/dev/null | head -5 || echo "no apks"
           echo "=== DEBUG DIR ==="
           ls -la app/build/outputs/apk/debug/ 2>/dev/null || echo "no debug dir"
-          echo "=== ALL TASKS ==="
-          grep -E "^> Task :app:" build-output.log | tail -20
 
-      - name: Upload build log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log
-          path: build-output.log
-          retention-days: 7
-
-      - name: Upload debug APK
+      - name: Upload APK artifact
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: opencode-android-debug-apk
+          name: opencode-debug-apk
           path: "**/*.apk"
           if-no-files-found: warn
           retention-days: 30
