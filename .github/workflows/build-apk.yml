@@ -12,7 +12,7 @@ jobs:
   build:
     name: Build Debug APK
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -31,11 +31,17 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Clean and build debug APK forced
+      - name: Clean cache and build outputs
+        run: |
+          ./gradlew :app:clean --rerun-tasks --no-build-cache --no-daemon 2>&1 | tee clean-output.log
+          rm -rf app/build/outputs
+          echo "Cleaned"
+
+      - name: Build Debug APK forced
         id: build
         run: |
           set +e
-          ./gradlew :app:clean :app:assembleDebug --rerun-tasks --no-build-cache -Dorg.gradle.caching=false --info --no-daemon 2>&1 | tee build-output.log
+          ./gradlew :app:assembleDebug --rerun-tasks --no-build-cache -Dorg.gradle.caching=false --info --no-daemon 2>&1 | tee build-output.log
           echo "BUILD_EXIT=${PIPESTATUS[0]}" >> "$GITHUB_ENV"
           exit ${PIPESTATUS[0]}
 
@@ -43,14 +49,12 @@ jobs:
         if: always()
         run: |
           echo "=== APP TASKS ==="
-          grep "^> Task :app:" build-output.log | tail -40 | while read -r line; do echo "::warning::TASK ${line}"; done
+          grep "^> Task :app:" build-output.log | tail -50 | while read -r line; do echo "::warning::TASK ${line}"; done
           echo "=== BUILD RESULT ==="
           grep -E "BUILD SUCCESSFUL|BUILD FAILED|Deprecated Gradle|FAILURE:" build-output.log | while read -r line; do echo "::warning::RESULT ${line}"; done
-          echo "=== APK SEARCH ==="
+          echo "=== APK COUNT ==="
           echo "::warning::APK COUNT $(find . -name '*.apk' -type f 2>/dev/null | wc -l)"
           find . -name "*.apk" -type f 2>/dev/null | while read -r f; do echo "::warning::APK FOUND ${f}"; done
-          echo "=== LAST 20 LINES ==="
-          tail -20 build-output.log | while read -r line; do echo "::warning::TAIL ${line}"; done
 
       - name: Find APK path
         id: find_apk
@@ -82,3 +86,21 @@ jobs:
           path: "**/*.apk"
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Push results to apk-branch
+        if: always()
+        run: |
+          set -x
+          git config user.email "bot@github.com"
+          git config user.name "CI Bot"
+          APK=$(find . -name "*.apk" -type f | head -1)
+          if [ -n "$APK" ]; then
+            cp "$APK" opencode-debug.apk
+            echo "APK found: $APK"
+            git add -f opencode-debug.apk build-output.log 2>/dev/null || true
+            git commit -m "ci: build results" || true
+            git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git HEAD:refs/heads/apk-branch --force || echo "push failed"
+            echo "APK at: https://raw.githubusercontent.com/${{ github.repository }}/apk-branch/opencode-debug.apk"
+          else
+            echo "NO APK TO COMMIT"
+          fi
