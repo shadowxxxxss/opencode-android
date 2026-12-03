@@ -64,6 +64,7 @@ android {
             applicationIdSuffix ".next"
             versionNameSuffix "-next"
             buildConfigField "int", "SERVER_PORT", "4098"
+            signingConfig signingConfigs.debug
         }
     }
 
@@ -74,7 +75,7 @@ android {
 
     packagingOptions {
         jniLibs {
-            useLegacyPackaging = true
+            useLegacyPackaging = false
             keepDebugSymbols += ['**/*.so']
         }
     }
