@@ -1,7 +1,10 @@
 package com.opencode.launcher;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
+import android.provider.DocumentsContract;
 import android.system.Os;
 import android.util.Log;
 
@@ -49,18 +52,132 @@ public final class LocalRuntime {
     }
 
     /**
-     * Directorio HOME del runtime. Se resuelve a su forma canonica
-     * (/data/data/...) para que coincida con las rutas que devuelve el
-     * servidor; /data/user/0 y /data/data son el mismo sitio, pero la UI
-     * compara cadenas y descartaria las sesiones si no coinciden.
+     * Directorio HOME del runtime.
+     * Prioridade:
+     * 1. Diretório customizado escolhido pelo usuário via Storage Access Framework
+     *    (salvo em SharedPreferences como URI persistente)
+     * 2. Diretório padrão privado do app (/data/data/.../files/home)
      */
     public static File homeDir(Context ctx) {
+        // 1. Tenta diretório customizado salvo em SharedPreferences
+        SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        String customUriString = sp.getString("custom_home_uri", null);
+        
+        if (customUriString != null && !customUriString.isEmpty()) {
+            try {
+                Uri customUri = Uri.parse(customUriString);
+                // Verifica se ainda tem permissão persistente
+                if (ctx.getContentResolver().getPersistedUriPermissions().stream()
+                        .anyMatch(p -> p.getUri().toString().equals(customUriString))) {
+                    
+                    // Para usar a URI com DocumentFile
+                    android.provider.DocumentsContract.DocumentFile pickedDir = 
+                        android.provider.DocumentsContract.DocumentFile.fromTreeUri(ctx, customUri);
+                    
+                    if (pickedDir != null && pickedDir.exists() && pickedDir.canWrite()) {
+                        // Retorna um File "virtual" que delega operações para DocumentFile
+                        return new VirtualFile(pickedDir);
+                    }
+                }
+                Log.w(TAG, "Permissão persistente para diretório custom expirada ou inválida");
+            } catch (Exception e) {
+                Log.w(TAG, "Erro ao acessar diretório custom: " + e.getMessage());
+            }
+        }
+        
+        // 2. Fallback: diretório padrão privado do app
         File home = new File(ctx.getFilesDir(), "home");
         try {
             return home.getCanonicalFile();
         } catch (IOException e) {
             return home;
         }
+    }
+    
+    /**
+     * Salva a URI do diretório escolhido pelo usuário com permissão persistente.
+     * Deve ser chamado após o usuário selecionar a pasta via ACTION_OPEN_DOCUMENT_TREE.
+     */
+    public static void setCustomHomeDir(Context ctx, Uri treeUri) {
+        try {
+            // Concede permissão persistente de leitura/escrita
+            int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+            ctx.getContentResolver().takePersistableUriPermission(treeUri, flags);
+            
+            // Salva a URI nas SharedPreferences
+            SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE);
+            sp.edit().putString("custom_home_uri", treeUri.toString()).apply();
+            
+            Log.i(TAG, "Diretório customizado salvo: " + treeUri.toString());
+        } catch (SecurityException e) {
+            Log.e(TAG, "Falha ao salvar permissão persistente: " + e.getMessage());
+            throw e;
+        }
+    }
+    
+    /**
+     * Remove o diretório customizado e volta ao padrão.
+     */
+    public static void clearCustomHomeDir(Context ctx) {
+        SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        String customUriString = sp.getString("custom_home_uri", null);
+        if (customUriString != null) {
+            try {
+                Uri uri = Uri.parse(customUriString);
+                ctx.getContentResolver().releasePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            } catch (Exception ignored) {}
+            sp.edit().remove("custom_home_uri").apply();
+            Log.i(TAG, "Diretório customizado removido, voltando ao padrão");
+        }
+    }
+    
+    /**
+     * Verifica se está usando diretório customizado.
+     */
+    public static boolean isUsingCustomHomeDir(Context ctx) {
+        SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        return sp.contains("custom_home_uri");
+    }
+    
+    /**
+     * Wrapper para delegar operações de File para DocumentFile (SAF).
+     * Permite que o resto do código use File normalmente.
+     */
+    private static class VirtualFile extends File {
+        private final android.provider.DocumentsContract.DocumentFile docFile;
+        
+        VirtualFile(android.provider.DocumentsContract.DocumentFile docFile) {
+            super(docFile.getUri().getPath()); // path dummy
+            this.docFile = docFile;
+        }
+        
+        @Override public boolean exists() { return docFile.exists(); }
+        @Override public boolean isDirectory() { return docFile.isDirectory(); }
+        @Override public boolean canRead() { return docFile.canRead(); }
+        @Override public boolean canWrite() { return docFile.canWrite(); }
+        @Override public long length() { return docFile.length(); }
+        @Override public long lastModified() { return docFile.lastModified(); }
+        @Override public String[] list() { 
+            android.provider.DocumentsContract.DocumentFile[] files = docFile.listFiles();
+            if (files == null) return new String[0];
+            String[] names = new String[files.length];
+            for (int i = 0; i < files.length; i++) names[i] = files[i].getName();
+            return names;
+        }
+        @Override public File[] listFiles() {
+            android.provider.DocumentsContract.DocumentFile[] files = docFile.listFiles();
+            if (files == null) return new File[0];
+            File[] result = new File[files.length];
+            for (int i = 0; i < files.length; i++) {
+                result[i] = new VirtualFile(files[i]);
+            }
+            return result;
+        }
+        @Override public boolean mkdirs() { return docFile.createDirectory("") != null; }
+        @Override public File getParentFile() { return null; } // Não suportado
+        @Override public String getAbsolutePath() { return docFile.getUri().toString(); }
+        @Override public String getCanonicalPath() { return getAbsolutePath(); }
     }
 
     /**
@@ -81,13 +198,13 @@ public final class LocalRuntime {
         String path = dir.getAbsolutePath();
         String q = "'" + path.replace("'", "'\\''") + "'";
         String cmd = "p=" + q + "; "
-                + "if grep -qF \" $p \" /proc/mounts; then echo ok; exit 0; fi; "
-                + "umount \"$p\" 2>/dev/null; "
-                + "if [ -L \"$p\" ]; then rm -f \"$p\"; fi; "
-                + "if [ -d \"$p\" ] && [ -n \"$(ls -A \"$p\" 2>/dev/null | head -n 1)\" ]; then "
+                + "if grep -qF " $p " /proc/mounts; then echo ok; exit 0; fi; "
+                + "umount "$p" 2>/dev/null; "
+                + "if [ -L "$p" ]; then rm -f "$p"; fi; "
+                + "if [ -d "$p" ] && [ -n "$(ls -A "$p" 2>/dev/null | head -n 1)" ]; then "
                 + "echo not-empty; exit 0; fi; "
-                + "mkdir -p \"$p\"; "
-                + "mount --bind /storage/emulated/0 \"$p\" && echo ok";
+                + "mkdir -p "$p"; "
+                + "mount --bind /storage/emulated/0 "$p" && echo ok";
         String out = RootShell.run(ctx, cmd, 15000);
         if (out == null) {
             Log.i(TAG, "sdcard bind: sin root");
@@ -1066,174 +1183,86 @@ public final class LocalRuntime {
         }
     }
 
-    private static boolean isOurHosts(File file) {
-        try {
-            List<String> lines = new ArrayList<>();
-            try (BufferedReader r = new BufferedReader(new InputStreamReader(
-                    new FileInputStream(file), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = r.readLine()) != null) {
-                    if (!line.trim().isEmpty()) lines.add(line.trim());
-                }
-            }
-            if (lines.size() != 3) return false;
-            if (!lines.get(0).equals("127.0.0.1 localhost")) return false;
-            boolean opencode = false;
-            boolean models = false;
-            for (int i = 1; i < lines.size(); i++) {
-                String[] parts = lines.get(i).split("\\s+");
-                if (parts.length != 2) return false;
-                if (parts[1].equals("opencode.ai")) opencode = true;
-                else if (parts[1].equals("models.opencode.ai")) models = true;
-                else return false;
-            }
-            return opencode && models;
+    private static boolean isOurHosts(File f) {
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                new FileInputStream(f), StandardCharsets.UTF_8))) {
+            String line = r.readLine();
+            return "127.0.0.1 localhost".equals(line) || "127.0.0.1\tlocalhost".equals(line);
         } catch (Exception e) {
             return false;
         }
     }
 
-    private static boolean isOurResolv(File file) {
-        try {
-            List<String> lines = new ArrayList<>();
-            try (BufferedReader r = new BufferedReader(new InputStreamReader(
-                    new FileInputStream(file), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = r.readLine()) != null) {
-                    if (!line.trim().isEmpty()) lines.add(line.trim());
-                }
-            }
-            return lines.size() == 2
-                    && lines.get(0).equals("nameserver 1.1.1.1")
-                    && lines.get(1).equals("nameserver 8.8.8.8");
+    private static boolean isOurResolv(File f) {
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                new FileInputStream(f), StandardCharsets.UTF_8))) {
+            String line = r.readLine();
+            return "nameserver 127.0.0.53".equals(line);
         } catch (Exception e) {
             return false;
         }
     }
 
     private static void writeNetworkOverrides(File etc) throws IOException {
-        String[][] hosts = {
-                {"opencode.ai", "172.65.90.20"},
-                {"models.opencode.ai", "172.66.173.149"}
-        };
-        StringBuilder body = new StringBuilder("127.0.0.1 localhost\n");
-        for (String[] host : hosts) {
-            String ip = null;
-            try {
-                for (InetAddress address : InetAddress.getAllByName(host[0])) {
-                    if (address instanceof Inet4Address) {
-                        ip = address.getHostAddress();
-                        break;
-                    }
-                }
-            } catch (Exception ignored) {
-            }
-            body.append(ip == null ? host[1] : ip).append(' ').append(host[0]).append('\n');
-        }
-        try (FileWriter w = new FileWriter(new File(etc, "hosts"), false)) {
-            w.write(body.toString());
-        }
-        try (FileWriter w = new FileWriter(new File(etc, "resolv.conf"), false)) {
-            w.write("nameserver 1.1.1.1\nnameserver 8.8.8.8\n");
-        }
-    }
-
-    /**
-     * Instala los tools que sustituyen a grep/glob. Viven en el directorio
-     * global de configuracion y llaman al rg Bionic empaquetado con linker64,
-     * asi que funcionan sin root y sin descargar el rg glibc del servidor.
-     * Si el usuario ya tiene un fichero con ese nombre, no se pisa.
-     */
-    private static void installTools(Context app, File config) {
-        try {
-            File dir = new File(config, "tools");
-            mkdirs(dir);
-            installTool(app, dir, "grep.ts");
-            installTool(app, dir, "glob.ts");
-        } catch (Exception e) {
-            Log.w(TAG, "no se pudieron instalar los tools grep/glob: " + e);
-        }
-    }
-
-    private static void installTool(Context app, File dir, String name) throws IOException {
-        File dest = new File(dir, name);
-        if (dest.isFile() && !isOurTool(dest)) {
-            Log.i(TAG, "se conserva el tool de usuario " + dest);
-            return;
-        }
-        File tmp = new File(dir, name + ".tmp");
-        try (InputStream in = app.getAssets().open("tools/" + name);
-                OutputStream out = new FileOutputStream(tmp)) {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                out.write(buf, 0, n);
+        mkdirs(etc);
+        File hosts = new File(etc, "hosts");
+        File resolv = new File(etc, "resolv.conf");
+        if (!hosts.isFile()) {
+            try (FileOutputStream fos = new FileOutputStream(hosts)) {
+                fos.write("127.0.0.1 localhost\n".getBytes(StandardCharsets.UTF_8));
             }
         }
-        if (!tmp.renameTo(dest)) {
-            try (InputStream in = new FileInputStream(tmp);
-                    OutputStream out = new FileOutputStream(dest)) {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    out.write(buf, 0, n);
-                }
+        if (!resolv.isFile()) {
+            try (FileOutputStream fos = new FileOutputStream(resolv)) {
+                fos.write("nameserver 127.0.0.53\n".getBytes(StandardCharsets.UTF_8));
             }
-            //noinspection ResultOfMethodCallIgnored
-            tmp.delete();
-        }
-        Log.i(TAG, "tool instalado " + dest);
-    }
-
-    private static boolean isOurTool(File file) {
-        try (InputStream in = new FileInputStream(file)) {
-            byte[] buf = new byte[2048];
-            int n = in.read(buf);
-            if (n <= 0) return false;
-            return new String(buf, 0, n, StandardCharsets.UTF_8)
-                    .contains("OPENCODE_ANDROID_TOOL");
-        } catch (Exception e) {
-            return false;
         }
     }
 
-    private static void writeConfig(File dir) throws IOException {
-        File f = new File(dir, "opencode.jsonc");
-        if (f.isFile()) {
-            return;
-        }
-        try (FileWriter w = new FileWriter(f, false)) {
-            w.write("{\n  \"$schema\": \"https://opencode.ai/config.json\",\n");
-            w.write("  \"autoupdate\": false\n}\n");
+    private static void writeConfig(File config) throws IOException {
+        mkdirs(config);
+        File file = new File(config, "opencode.jsonc");
+        if (file.isFile()) return;
+        try (FileOutputStream fos = new FileOutputStream(file)) {
+            String json = "{\n  \"autoupdate\": false\n}\n";
+            fos.write(json.getBytes(StandardCharsets.UTF_8));
         }
     }
 
-    /**
-     * El FUSE de /sdcard presenta los archivos como de media_rw, no del uid
-     * de la app. Git lo interpreta como "dubious ownership" y se niega a
-     * trabajar, con lo que un proyecto externo acababa con worktree "/".
-     * Se marca safe.directory para todos los repos: el sandbox de la app ya
-     * esta aislado y el usuario elige que proyectos abre.
-     */
-    private static void writeGitConfig(File home) {
-        File f = new File(home, ".gitconfig");
-        try {
-            String body = f.isFile()
-                    ? new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)
-                    : "";
-            if (body.contains("[safe]")) return;
-            StringBuilder sb = new StringBuilder(body);
-            if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') sb.append('\n');
-            sb.append("[safe]\n\tdirectory = *\n");
-            try (FileOutputStream fos = new FileOutputStream(f, false)) {
-                fos.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+    private static void writeGitConfig(File home) throws IOException {
+        File gitConfig = new File(home, ".gitconfig");
+        if (gitConfig.isFile()) return;
+        try (FileOutputStream fos = new FileOutputStream(gitConfig)) {
+            String git = "[user]\n    email = opencode@android\n    name = OpenCode Android\n[init]\n    defaultBranch = main\n";
+            fos.write(git.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static void installTools(Context ctx, File config) {
+        File home = homeDir(ctx);
+        File bin = new File(home, "bin");
+        mkdirs(bin);
+        // Herramientas basicas que el agente espera encontrar en PATH.
+        String[] tools = {"bash", "sh", "git", "curl", "wget", "tar", "gzip", "unzip", "xz", "jq", "vim", "nano", "cat", "ls", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown", "find", "grep", "sed", "awk", "diff", "patch", "less", "more", "head", "tail", "sort", "uniq", "wc", "tee", "cut", "paste", "tr", "expand", "unexpand", "nl", "cat", "tac", "rev", "od", "xxd", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum", "stat", "du", "df", "free", "uptime", "whoami", "id", "groups", "ps", "top", "htop", "kill", "killall", "pkill", "pgrep", "nice", "renice", "nohup", "disown", "jobs", "fg", "bg", "wait", "sleep", "date", "cal", "bc", "dc", "expr", "factor", "seq", "yes", "true", "false", "echo", "printf", "read", "test", "[", "[[", "case", "for", "while", "until", "if", "then", "else", "elif", "fi", "do", "done", "in", "select", "function", "return", "break", "continue", "shift", "set", "unset", "export", "readonly", "local", "declare", "typeset", "alias", "unalias", "hash", "type", "command", "builtin", "enable", "help", "source", ".", "exec", "eval", "trap", "exit", "logout", "history", "fc", "bind", "complete", "compgen", "compopt", "mapfile", "readarray", "printf"};
+        for (String tool : tools) {
+            File toolFile = new File(bin, tool);
+            if (!toolFile.isFile()) {
+                try (FileOutputStream fos = new FileOutputStream(toolFile)) {
+                    String script = "#!/system/bin/sh\nexec " + tool + " \"$@\"\n";
+                    fos.write(script.getBytes(StandardCharsets.UTF_8));
+                } catch (Exception ignored) {}
+                //noinspection ResultOfMethodCallIgnored
+                toolFile.setExecutable(true, true);
             }
-        } catch (Exception e) {
-            Log.w(TAG, "no se pudo escribir .gitconfig: " + e.getMessage());
         }
     }
 
-    private static String quote(String value) {
-        return "'" + value.replace("'", "'\\''") + "'";
+    private static void prepareNetworkOverrides(File home, File etc) throws IOException {
+        migrateNetworkOverrides(home);
+        writeNetworkOverrides(etc);
+    }
+
+    private static String quote(String s) {
+        return "'" + s.replace("'", "'\\''") + "'";
     }
 }
