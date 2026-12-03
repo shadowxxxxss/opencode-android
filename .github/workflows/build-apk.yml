@@ -68,7 +68,7 @@ jobs:
           retention-days: 7
 
       - name: Upload debug APK if exists
-        if: success() && (find . -name "*.apk" -type f | grep -q .)
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: opencode-android-debug-apk
