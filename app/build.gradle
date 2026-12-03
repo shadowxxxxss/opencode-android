@@ -31,13 +31,6 @@ android {
     // Configuração de assinatura para CI: debug usa keystore auto-gerado,
     // release usa keystore.properties se existir.
     signingConfigs {
-        debug {
-            // Keystore de debug auto-gerado pelo Gradle (funciona no CI sem secrets)
-            storeFile file("${System.getProperty('user.home')}/.android/debug.keystore")
-            storePassword "android"
-            keyAlias "androiddebugkey"
-            keyPassword "android"
-        }
         release {
             if (keystoreFile.exists()) {
                 storeFile rootProject.file(keystoreProps['storeFile'])
@@ -71,7 +64,6 @@ android {
             applicationIdSuffix ".next"
             versionNameSuffix "-next"
             buildConfigField "int", "SERVER_PORT", "4098"
-            signingConfig signingConfigs.debug
         }
     }
 
