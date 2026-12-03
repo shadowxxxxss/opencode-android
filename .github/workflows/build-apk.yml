@@ -31,13 +31,14 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Clean cache and build outputs
+      - name: Hard clean
         run: |
           ./gradlew :app:clean --rerun-tasks --no-build-cache --no-daemon 2>&1 | tee clean-output.log
-          rm -rf app/build/outputs
-          echo "Cleaned"
+          rm -rf ~/.gradle/caches
+          rm -rf app/build
+          echo "Hard cleaned"
 
-      - name: Build Debug APK forced
+      - name: Build Debug APK
         id: build
         run: |
           set +e
@@ -45,30 +46,24 @@ jobs:
           echo "BUILD_EXIT=${PIPESTATUS[0]}" >> "$GITHUB_ENV"
           exit ${PIPESTATUS[0]}
 
-      - name: Diagnose build
+      - name: Force packageDebug
+        id: force_package
+        run: |
+          ./gradlew :app:packageDebug --rerun-tasks --no-build-cache -Dorg.gradle.caching=false --info --no-daemon 2>&1 | tee package-force.log
+          echo "PACKAGE_EXIT=${PIPESTATUS[0]}" >> "$GITHUB_ENV"
+
+      - name: Diagnose
         if: always()
         run: |
-          echo "=== APP TASKS ==="
-          grep "^> Task :app:" build-output.log | tail -50 | while read -r line; do echo "::warning::TASK ${line}"; done
+          echo "=== APK SEARCH ==="
+          find . -name "*.apk" -type f 2>/dev/null | sort || echo "none"
+          echo "=== ALL OUTPUTS ==="
+          find app/build/outputs -type f 2>/dev/null | sort || echo "no outputs"
+          ls -la app/build/outputs/apk/debug/ 2>/dev/null || echo "no debug dir"
           echo "=== BUILD RESULT ==="
-          grep -E "BUILD SUCCESSFUL|BUILD FAILED|Deprecated Gradle|FAILURE:" build-output.log | while read -r line; do echo "::warning::RESULT ${line}"; done
-          echo "=== APK COUNT ==="
-          echo "::warning::APK COUNT $(find . -name '*.apk' -type f 2>/dev/null | wc -l)"
-          find . -name "*.apk" -type f 2>/dev/null | while read -r f; do echo "::warning::APK FOUND ${f}"; done
-
-      - name: Find APK path
-        id: find_apk
-        run: |
-          FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
-          if [ -n "$FOUND" ]; then echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"; else echo "APK_PATH=" >> "$GITHUB_OUTPUT"; fi
-
-      - name: Fallback packageDebug
-        if: steps.find_apk.outputs.APK_PATH == ''
-        id: fallback
-        run: |
-          ./gradlew :app:packageDebug --rerun-tasks --no-build-cache --info --no-daemon 2>&1 | tee package-output.log
-          FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
-          if [ -n "$FOUND" ]; then echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"; else echo "APK_PATH=" >> "$GITHUB_OUTPUT"; fi
+          grep -E "BUILD SUCCESSFUL|BUILD FAILED" build-output.log || echo "no result"
+          echo "=== TASKS ==="
+          grep "^> Task :app:" build-output.log | tail -30
 
       - name: Upload build log
         if: always()
@@ -87,7 +82,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      - name: Push results to apk-branch
+      - name: Push to apk-branch
         if: always()
         run: |
           set -x
@@ -96,11 +91,13 @@ jobs:
           APK=$(find . -name "*.apk" -type f | head -1)
           if [ -n "$APK" ]; then
             cp "$APK" opencode-debug.apk
-            echo "APK found: $APK"
+            echo "APK: $APK"
             git add -f opencode-debug.apk build-output.log 2>/dev/null || true
             git commit -m "ci: build results" || true
-            git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git HEAD:refs/heads/apk-branch --force || echo "push failed"
-            echo "APK at: https://raw.githubusercontent.com/${{ github.repository }}/apk-branch/opencode-debug.apk"
+            git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git HEAD:refs/heads/apk-branch --force
           else
-            echo "NO APK TO COMMIT"
+            echo "NO APK"
+            git add -f build-output.log 2>/dev/null || true
+            git commit -m "ci: log (no APK)" || true
+            git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git HEAD:refs/heads/apk-branch --force
           fi
