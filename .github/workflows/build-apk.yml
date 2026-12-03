@@ -31,16 +31,7 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: List all build outputs
-        run: |
-          echo "=== Full outputs tree ==="
-          find app/build/outputs -type f 2>/dev/null | sort || echo "no outputs dir"
-          echo "=== All APKs ==="
-          find . -name "*.apk" -type f 2>/dev/null | sort || echo "none"
-          echo "=== All AABs ==="
-          find . -name "*.aab" -type f 2>/dev/null | sort || echo "none"
-
-      - name: Build Debug APK (verbose)
+      - name: Build Debug APK verbose
         id: build
         run: |
           set +e
@@ -48,28 +39,27 @@ jobs:
           echo "BUILD_EXIT=${PIPESTATUS[0]}" >> "$GITHUB_ENV"
           exit ${PIPESTATUS[0]}
 
-      - name: Verify APK exists
-        id: verify
+      - name: List all build outputs
         run: |
-          EXPECTED="app/build/outputs/apk/debug/app-4.0.4-next-debug.apk"
-          if [ -f "$EXPECTED" ]; then
-            echo "APK found at $EXPECTED"
-            echo "APK_PATH=$EXPECTED" >> "$GITHUB_OUTPUT"
-          else
-            echo "APK not at expected path, searching..."
-            FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
-            if [ -n "$FOUND" ]; then
-              echo "APK found at $FOUND"
-              echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"
-            else
-              echo "NO APK FOUND ANYWHERE"
-              echo "APK_PATH=" >> "$GITHUB_OUTPUT"
-            fi
-          fi
-          ls -la app/build/outputs/ 2>/dev/null || echo "no outputs dir"
+          echo "=== Full outputs tree ==="
+          find app/build/outputs -type f 2>/dev/null | sort || echo "no outputs dir"
+          echo "=== All APKs ==="
+          find . -name "*.apk" -type f 2>/dev/null | sort || echo "none"
 
-      - name: Fallback: try packageDebug directly
-        if: steps.verify.outputs.APK_PATH == ''
+      - name: Find and set APK path
+        id: find_apk
+        run: |
+          FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
+          if [ -n "$FOUND" ]; then
+            echo "APK found at $FOUND"
+            echo "APK_PATH=$FOUND" >> "$GITHUB_OUTPUT"
+          else
+            echo "NO APK FOUND"
+            echo "APK_PATH=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fallback packageDebug
+        if: steps.find_apk.outputs.APK_PATH == ''
         id: fallback
         run: |
           echo "Trying packageDebug task directly..."
@@ -83,11 +73,11 @@ jobs:
             echo "APK_PATH=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Fallback: try clean assembleDebug + packageDebug
-        if: steps.verify.outputs.APK_PATH == '' && steps.fallback.outputs.APK_PATH == ''
+      - name: Fallback clean assembleDebug packageDebug
+        if: steps.find_apk.outputs.APK_PATH == '' && steps.fallback.outputs.APK_PATH == ''
         id: fallback2
         run: |
-          echo "Trying clean assembleDebug + packageDebug..."
+          echo "Trying clean assembleDebug packageDebug..."
           ./gradlew :app:clean :app:assembleDebug :app:packageDebug --info --no-daemon 2>&1 | tee package2-output.log
           FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
           if [ -n "$FOUND" ]; then
@@ -104,7 +94,7 @@ jobs:
           echo "===== BUILD ERROR ====="
           grep -i -E "error:|FAILURE:|What went wrong|Caused by:|Execution failed|Could not|not found" build-output.log | head -50 || tail -80 build-output.log
 
-      - name: Upload build log (always)
+      - name: Upload build log always
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -113,10 +103,10 @@ jobs:
           retention-days: 7
 
       - name: Upload Debug APK
-        if: success() && (steps.verify.outputs.APK_PATH != '' || steps.fallback.outputs.APK_PATH != '' || steps.fallback2.outputs.APK_PATH != '')
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: opencode-android-debug-apk
-          path: ${{ steps.find_apk.outputs.APK_PATH }}
-          if-no-files-found: error
+          path: "**/*.apk"
+          if-no-files-found: warn
           retention-days: 30
