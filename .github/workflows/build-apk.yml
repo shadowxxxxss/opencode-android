@@ -35,7 +35,7 @@ jobs:
         id: build
         run: |
           set +e
-          ./gradlew :app:assembleDebug --info --no-daemon 2>&1 | tee build-output.log
+          ./gradlew :app:clean :app:assembleDebug --rerun-tasks --info --no-daemon 2>&1 | tee build-output.log
           echo "BUILD_EXIT=${PIPESTATUS[0]}" >> "$GITHUB_ENV"
           exit ${PIPESTATUS[0]}
 
@@ -65,7 +65,7 @@ jobs:
         id: fallback
         run: |
           echo "Trying packageDebug task directly..."
-          ./gradlew :app:packageDebug --info --no-daemon 2>&1 | tee package-output.log
+          ./gradlew :app:packageDebug --rerun-tasks --info --no-daemon 2>&1 | tee package-output.log
           FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
           if [ -n "$FOUND" ]; then
             echo "APK found after packageDebug: $FOUND"
@@ -80,7 +80,7 @@ jobs:
         id: fallback2
         run: |
           echo "Trying clean assembleDebug packageDebug..."
-          ./gradlew :app:clean :app:assembleDebug :app:packageDebug --info --no-daemon 2>&1 | tee package2-output.log
+          ./gradlew :app:clean :app:assembleDebug :app:packageDebug --rerun-tasks --info --no-daemon 2>&1 | tee package2-output.log
           FOUND=$(find . -name "*.apk" -type f 2>/dev/null | head -1)
           if [ -n "$FOUND" ]; then
             echo "APK found: $FOUND"
