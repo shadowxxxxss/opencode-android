@@ -180,6 +180,7 @@ public class MainActivity extends AppCompatActivity {
     private volatile int shareSessionsGeneration = 0;
     private ActivityResultLauncher<String> notifPermLauncher;
     private ActivityResultLauncher<String> storagePermLauncher;
+    private ActivityResultLauncher<Intent> directoryPickerLauncher;
     /** Compartir en espera de que el usuario conceda acceso a archivos. */
     private PendingShare pendingStorageShare;
     private String pendingStorageInstruction;
@@ -633,6 +634,26 @@ public class MainActivity extends AppCompatActivity {
                     } else {
                         snack(T("Bloqueado: sin desbloqueo no hay chat",
                                 "Locked: no unlock, no chat"));
+                    }
+                });
+        
+        // Seletor de diretório raiz customizado via Storage Access Framework
+        directoryPickerLauncher = registerForActivityResult(
+                new ActivityResultContracts.OpenDocumentTree(), result -> {
+                    if (result != null && result.getData() != null) {
+                        Uri treeUri = result.getData();
+                        try {
+                            LocalRuntime.setCustomHomeDir(MainActivity.this, treeUri);
+                            snack(T("Pasta raiz definida: " + treeUri.getLastPathSegment(),
+                                    "Root folder set: " + treeUri.getLastPathSegment()));
+                            log("Pasta raiz customizada definida: " + treeUri.toString());
+                            if (LocalRuntime.running()) {
+                                restartServer();
+                            }
+                        } catch (SecurityException e) {
+                            log("Erro ao salvar pasta: " + e.getMessage());
+                            snack(T("Erro ao salvar pasta (sem permissão)", "Failed to save folder (no permission)"));
+                        }
                     }
                 });
         if (Build.VERSION.SDK_INT >= 33
@@ -2744,6 +2765,10 @@ public class MainActivity extends AppCompatActivity {
         else
             menu.getMenu().add(0, 11, 5, T("Buscar actualización de la app", "Check app update"))
                     .setIcon(android.R.drawable.ic_popup_sync);
+        menu.getMenu().add(0, 12, 6, T("Escolher pasta raiz", "Choose root folder"))
+                .setIcon(android.R.drawable.ic_menu_add);
+        menu.getMenu().add(0, 13, 6, T("Resetar pasta raiz", "Reset root folder"))
+                .setIcon(android.R.drawable.ic_menu_delete);
         menu.getMenu().add(0, 7, 7, T("Opciones", "Options")).setIcon(android.R.drawable.ic_menu_preferences);
         menu.getMenu().add(0, 8, 8, T("Consumo", "Usage")).setIcon(android.R.drawable.ic_menu_info_details);
         menu.getMenu().add(0, 9, 9, T("Reportar problema", "Report problem")).setIcon(android.R.drawable.ic_menu_send);
@@ -2787,6 +2812,21 @@ public class MainActivity extends AppCompatActivity {
             }
             if (id == 9) {
                 reportProblem();
+                return true;
+            }
+            if (id == 12) {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                directoryPickerLauncher.launch(intent);
+                return true;
+            }
+            if (id == 13) {
+                LocalRuntime.clearCustomHomeDir(MainActivity.this);
+                snack(T("Pasta raiz resetada para padrão", "Root folder reset to default"));
+                log("Pasta raiz customizada removida, voltando ao padrão");
+                if (LocalRuntime.running()) {
+                    restartServer();
+                }
                 return true;
             }
             return false;
